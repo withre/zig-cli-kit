@@ -1,0 +1,17 @@
+.{
+    .name = .zig_cli_kit_depot,
+    .version = "0.0.0",
+    .fingerprint = 0x5bd1226f430d6271,
+
+    .dependencies = .{
+        .zig_cli_kit = .{
+            .path = "../..",
+        },
+    },
+
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+    },
+}

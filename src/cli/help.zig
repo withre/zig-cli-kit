@@ -133,13 +133,11 @@ pub fn renderCommandHelp(
     const is_parent = cmd.subcommands.len > 0;
     for (app.help_layout.command) |block| switch (block) {
         .aliases => try printCmdAliases(w, cmd, p),
-        .subcommands => if (is_parent) {
-            try printCommandTable(w, "Subcommands", cmd.subcommands, p, width);
-            try printSubcommandHint(w, app, cmd, parent_name, p);
-        },
+        .subcommands => if (is_parent) try printCommandTable(w, "Subcommands", cmd.subcommands, p, width),
         .arguments => if (!is_parent) try printArgTable(w, cmd.args, p, width),
         .flags => if (!is_parent) try printFlagTable(w, "Flags", cmd.flags, p, width),
         .global_flags => try printFlagTable(w, "Global Flags", app.global_flags, p, width),
+        .hint => if (is_parent) try printSubcommandHint(w, app, cmd, parent_name, p),
     };
 }
 
@@ -474,9 +472,9 @@ const Segment = struct {
 
 // ── Positional-arg tokens ──────────────────────────────────────────────
 
-/// Visible width of `<NAME>` / `[NAME]` for one arg.
+/// Visible width of `<NAME>` / `[NAME]`, `...` included, for one arg.
 fn argLabelWidth(a: ArgDef) usize {
-    return a.name.len + 2;
+    return a.baseName().len + 2 + @as(usize, if (a.isVariadic()) 3 else 0);
 }
 
 /// Visible width of a command's args cell: tokens joined by one space.
@@ -494,7 +492,8 @@ fn argsWidth(args: []const ArgDef) usize {
 fn writeArgToken(w: *Writer, a: ArgDef, p: Palette) Writer.Error!void {
     try w.writeAll(p.flag);
     try w.writeByte(if (a.required) '<' else '[');
-    try writeUppercase(w, a.name);
+    try writeUppercase(w, a.baseName());
+    if (a.isVariadic()) try w.writeAll("...");
     try w.writeByte(if (a.required) '>' else ']');
     try w.writeAll(p.reset);
 }
@@ -510,11 +509,16 @@ pub fn fmtArgLabel(a: ArgDef, buf: []u8) []const u8 {
     var pos: usize = 0;
     buf[pos] = if (a.required) '<' else '[';
     pos += 1;
-    for (a.name) |c| {
+    for (a.baseName()) |c| {
         if (pos + 1 >= buf.len) break;
         buf[pos] = toUpper(c);
         pos += 1;
     }
+    if (a.isVariadic()) for ("...") |c| {
+        if (pos + 1 >= buf.len) break;
+        buf[pos] = c;
+        pos += 1;
+    };
     buf[pos] = if (a.required) '>' else ']';
     pos += 1;
     return buf[0..pos];
@@ -617,6 +621,13 @@ test "fmtArgLabel required" {
     var buf: [64]u8 = undefined;
     const label = fmtArgLabel(.{ .name = "topic", .required = true }, &buf);
     try testing.expectEqualStrings("<TOPIC>", label);
+}
+
+test "fmtArgLabel variadic keeps one ellipsis whichever way it is declared" {
+    var buf: [64]u8 = undefined;
+    try testing.expectEqualStrings("<FILES...>", fmtArgLabel(.{ .name = "files...", .required = true }, &buf));
+    try testing.expectEqualStrings("<FILES...>", fmtArgLabel(.{ .name = "files", .required = true, .variadic = true }, &buf));
+    try testing.expectEqualStrings("[FILES...]", fmtArgLabel(.{ .name = "files...", .required = false }, &buf));
 }
 
 test "fmtArgLabel optional" {
@@ -1015,7 +1026,7 @@ test "help_layout reorders command blocks; parents still hide their own args and
         .name = "t",
         .global_flags = &.{.{ .name = "verbose", .short = 'v', .takes_value = false, .description = "Print each step" }},
         // Global flags first, then subcommands; aliases dropped.
-        .help_layout = .{ .command = &.{ .global_flags, .subcommands, .flags } },
+        .help_layout = .{ .command = &.{ .global_flags, .subcommands, .flags, .hint } },
     };
     const parent: Command = .{
         .name = "topic",

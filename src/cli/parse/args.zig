@@ -44,7 +44,7 @@ pub fn parseAll(
         } else if (tokens.isShortFlag(tok)) {
             i = try parseShort(ctx, app, cmd, args, i);
         } else {
-            try parsePositional(ctx, cmd, tok, &pos_idx);
+            try parsePositional(allocator, ctx, cmd, tok, &pos_idx);
         }
     }
 }
@@ -70,7 +70,7 @@ fn afterTerminator(
         for (rest) |r| try ctx.rest_args.append(allocator, r);
         return;
     }
-    for (rest) |r| try parsePositional(ctx, cmd, r, pos_idx);
+    for (rest) |r| try parsePositional(allocator, ctx, cmd, r, pos_idx);
 }
 
 // ── Long flags ─────────────────────────────────────────────────────────
@@ -212,9 +212,20 @@ fn setFlag(ctx: *Context, name: []const u8, value: []const u8) Error!void {
 
 /// Place `tok` in the next available positional slot, or fail with
 /// `error.UnexpectedArgument` if all slots are full.
-fn parsePositional(ctx: *Context, cmd: Command, tok: []const u8, pos_idx: *usize) Error!void {
+fn parsePositional(allocator: std.mem.Allocator, ctx: *Context, cmd: Command, tok: []const u8, pos_idx: *usize) Error!void {
     if (pos_idx.* < cmd.args.len) {
-        try ctx.positional.put(cmd.args[pos_idx.*].name, tok);
+        const def = cmd.args[pos_idx.*];
+        if (def.isVariadic()) {
+            // A variadic slot keeps consuming: `pos_idx` stays on it so
+            // the whole tail lands here. `positional` keeps the first
+            // value only, which is what `ctx.arg` returns; `ctx.args`
+            // reads the full list.
+            ctx.variadic_name = def.baseName();
+            if (ctx.variadic_args.items.len == 0) try ctx.positional.put(def.baseName(), tok);
+            try ctx.variadic_args.append(allocator, tok);
+            return;
+        }
+        try ctx.positional.put(def.baseName(), tok);
         pos_idx.* += 1;
         return;
     }
@@ -402,6 +413,58 @@ test "parseAll: positional overflow errors" {
 
     const result = parseAll(allocator, &tc.ctx, &app, cmd, &.{ "a", "b" });
     try testing.expectError(error.UnexpectedArgument, result);
+}
+
+test "parseAll: variadic positional collects the whole tail" {
+    const allocator = testing.allocator;
+    var tc: TestCtx = undefined;
+    tc.setup(allocator);
+    defer tc.deinit(allocator);
+
+    const app: App = .{ .name = "t" };
+    const cmd: Command = .{
+        .name = "c",
+        .args = &.{ .{ .name = "dest", .required = true }, .{ .name = "files...", .required = true } },
+    };
+
+    try parseAll(allocator, &tc.ctx, &app, cmd, &.{ "out", "a.txt", "b.txt", "c.txt" });
+    try testing.expectEqualStrings("out", tc.ctx.arg("dest"));
+    // `...` is display sugar: either spelling reads the same slot.
+    try testing.expectEqualStrings("a.txt", tc.ctx.arg("files"));
+    try testing.expectEqualStrings("a.txt", tc.ctx.arg("files..."));
+    const all = tc.ctx.args("files");
+    try testing.expectEqual(@as(usize, 3), all.len);
+    try testing.expectEqualStrings("a.txt", all[0]);
+    try testing.expectEqualStrings("c.txt", all[2]);
+    try testing.expectEqual(@as(usize, 0), tc.ctx.args("dest").len);
+}
+
+test "parseAll: explicit .variadic collects the tail without the `...` spelling" {
+    const allocator = testing.allocator;
+    var tc: TestCtx = undefined;
+    tc.setup(allocator);
+    defer tc.deinit(allocator);
+
+    const app: App = .{ .name = "t" };
+    const cmd: Command = .{
+        .name = "c",
+        .args = &.{.{ .name = "pkg", .required = true, .variadic = true }},
+    };
+
+    try parseAll(allocator, &tc.ctx, &app, cmd, &.{ "a", "b" });
+    try testing.expectEqual(@as(usize, 2), tc.ctx.args("pkg").len);
+}
+
+test "parseAll: a non-variadic tail still overflows" {
+    const allocator = testing.allocator;
+    var tc: TestCtx = undefined;
+    tc.setup(allocator);
+    defer tc.deinit(allocator);
+
+    const app: App = .{ .name = "t" };
+    const cmd: Command = .{ .name = "c", .args = &.{.{ .name = "src" }} };
+
+    try testing.expectError(error.UnexpectedArgument, parseAll(allocator, &tc.ctx, &app, cmd, &.{ "a", "b" }));
 }
 
 test "parseAll: overflow after `--` errors too (no silent drop)" {

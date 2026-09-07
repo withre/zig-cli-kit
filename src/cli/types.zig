@@ -11,10 +11,34 @@ const validate = @import("validate.zig");
 
 /// A positional argument expected by a command.
 pub const ArgDef = struct {
+    /// Identifier the handler looks the value up by. A trailing `...` is
+    /// display sugar for `variadic` and is not part of the identifier:
+    /// `.name = "files..."` is stored and read as `"files"`.
     name: []const u8,
     required: bool = false,
     description: []const u8 = "",
+    /// Collect every remaining positional, not just one. Only meaningful
+    /// on the last `ArgDef` of a command. Read the values with
+    /// `Context.args`; `Context.arg` returns the first.
+    variadic: bool = false,
+
+    /// `name` without the trailing `...`, if any. This is the key the
+    /// parser stores under and the handler reads with.
+    pub fn baseName(self: ArgDef) []const u8 {
+        return stripEllipsis(self.name);
+    }
+
+    /// True when declared `variadic` or spelled with a trailing `...`.
+    pub fn isVariadic(self: ArgDef) bool {
+        return self.variadic or self.name.len != stripEllipsis(self.name).len;
+    }
 };
+
+/// Drop one trailing `...` from an argument name.
+pub fn stripEllipsis(name: []const u8) []const u8 {
+    if (std.mem.endsWith(u8, name, "...")) return name[0 .. name.len - 3];
+    return name;
+}
 
 /// A named flag (--name / -x) accepted by a command or globally.
 pub const FlagDef = struct {
@@ -111,11 +135,14 @@ pub const RootBlock = union(enum) {
 /// nothing to show (no aliases, no flags, ...) are skipped regardless.
 pub const CommandBlock = enum {
     aliases,
-    /// `Subcommands:` table plus its `Run ... --help` hint.
+    /// `Subcommands:` table.
     subcommands,
     arguments,
     flags,
     global_flags,
+    /// The `Run '<app> <cmd> <subcommand> --help' ...` line. Rendered only
+    /// for a command that has subcommands.
+    hint,
 };
 
 /// Order of blocks in help output. The defaults reproduce the layout the
@@ -127,7 +154,7 @@ pub const HelpLayout = struct {
     /// Commands first: they are what a reader opens `--help` to find.
     /// Global flags follow, then the hint.
     pub const default_root = [_]RootBlock{ .commands, .global_flags, .hint };
-    pub const default_command = [_]CommandBlock{ .aliases, .subcommands, .arguments, .flags, .global_flags };
+    pub const default_command = [_]CommandBlock{ .aliases, .subcommands, .arguments, .flags, .global_flags, .hint };
 };
 
 // ── Error Set ──────────────────────────────────────────────────────────
@@ -168,6 +195,8 @@ pub const Context = struct {
     flags: std.StringHashMap([]const u8),
     positional: std.StringHashMap([]const u8),
     rest_args: std.ArrayList([]const u8),
+    /// Every value bound to the command's variadic positional, in order.
+    variadic_args: std.ArrayList([]const u8),
     set_by_argv: std.StringHashMap(void),
     io: std.Io,
     stdout: *std.Io.Writer,
@@ -175,6 +204,9 @@ pub const Context = struct {
     envp: [*:null]const ?[*:0]const u8,
     /// Full command path, e.g. "timer add".
     command_path: []const u8,
+    /// Base name of the variadic positional this command declares, or ""
+    /// when it declares none.
+    variadic_name: []const u8 = "",
 
     /// Create a new empty context.
     pub fn init(
@@ -188,12 +220,14 @@ pub const Context = struct {
             .flags = std.StringHashMap([]const u8).init(allocator),
             .positional = std.StringHashMap([]const u8).init(allocator),
             .rest_args = .empty,
+            .variadic_args = .empty,
             .set_by_argv = std.StringHashMap(void).init(allocator),
             .io = io,
             .stdout = stdout,
             .stderr = stderr,
             .envp = envp,
             .command_path = "",
+            .variadic_name = "",
         };
     }
 
@@ -202,6 +236,7 @@ pub const Context = struct {
     /// `flags`, `positional`, and `set_by_argv` remember their allocator;
     /// the explicit allocator is only for the unmanaged `rest_args` list.
     pub fn deinit(self: *Context, allocator: std.mem.Allocator) void {
+        self.variadic_args.deinit(allocator);
         self.rest_args.deinit(allocator);
         self.set_by_argv.deinit();
         self.flags.deinit();
@@ -254,9 +289,20 @@ pub const Context = struct {
         return self.flagBoolOrNull(name) orelse false;
     }
 
-    /// Get a positional argument by name, returning "" if absent.
+    /// Get a positional argument by name, returning "" if absent. A
+    /// trailing `...` in `name` is ignored, so the declaration and the
+    /// lookup can be spelled either way. For a variadic argument this is
+    /// the first value; use `args` for all of them.
     pub fn arg(self: *const Context, name: []const u8) []const u8 {
-        return self.positional.get(name) orelse "";
+        return self.positional.get(stripEllipsis(name)) orelse "";
+    }
+
+    /// Every value bound to the command's variadic positional. Empty when
+    /// the command has none, or when `name` is not that argument.
+    pub fn args(self: *const Context, name: []const u8) []const []const u8 {
+        const key = stripEllipsis(name);
+        if (self.variadic_name.len == 0 or !std.mem.eql(u8, self.variadic_name, key)) return &.{};
+        return self.variadic_args.items;
     }
 
     /// Returns everything after `--` when the command has `takes_rest = true`.
