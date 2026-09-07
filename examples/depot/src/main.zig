@@ -43,13 +43,14 @@ fn handleStatus(allocator: std.mem.Allocator, ctx: *cli.Context) !void {
 fn handlePull(allocator: std.mem.Allocator, ctx: *cli.Context) !void {
     _ = allocator;
     const parallel = try ctx.flagInt(u8, "parallel");
-    // `packages` is variadic in the help text; the parser fills the slot
-    // with the first value, so read the whole tail from `rest` when you
-    // need every one of them (see `handleRun`).
-    try ctx.stdout.print(
-        "pull {s} (parallel={d}, verify={})\n",
-        .{ ctx.arg("packages"), parallel, !ctx.flagBool("no-verify") },
-    );
+    // `packages` is variadic: `ctx.args` gives every value, `ctx.arg`
+    // just the first. The `...` in the declaration is display sugar and
+    // is not part of the name.
+    const packages = ctx.args("packages");
+    try ctx.stdout.print("pull {d} package(s) (parallel={d}, verify={}):\n", .{
+        packages.len, parallel, !ctx.flagBool("no-verify"),
+    });
+    for (packages) |pkg| try ctx.stdout.print("  {s}\n", .{pkg});
 }
 
 fn handleRemoteList(allocator: std.mem.Allocator, ctx: *cli.Context) !void {
