@@ -18,9 +18,9 @@
 ** 🌄 Overview
 
 *zig-cli-kit* defines command-line interfaces as declarative data and hands
-them to =App.run=. It tracks the Zig =master= nightly (the =0.17=
-development line) as its single toolchain; =minimum_zig_version= in
-=build.zig.zon= names the exact nightly it is built and tested against.
+them to =App.run=. It tracks the Zig =0.17= release line as its single
+toolchain; =minimum_zig_version= in =build.zig.zon= names the exact release
+it is built and tested against.
 The API is built around =std.Io= / =std.process.Init=.
 
 The library never calls =std.process.exit= or =std.debug.print= — all
@@ -174,8 +174,9 @@ where =environ.block= is a =GlobalBlock=), pass any null-terminated
 
 Add this repository to your =build.zig.zon=, then import the module from
 =build.zig=. Your project's Zig must satisfy the kit's =minimum_zig_version=
-— the exact =master= nightly it is built against — so consume it with the
-same nightly (the flake's =zig-master= from zignix is the reference).
+— the exact 0.17 release it is built against — so consume it with that
+release or a later 0.17 patch (the flake's =zig-0_17= from zignix is the
+reference).
 
 #+begin_src zig
   const dep = b.dependency("zig_cli_kit", .{
@@ -188,7 +189,7 @@ same nightly (the flake's =zig-master= from zignix is the reference).
 *** Status
 
 Early extraction. The API is unstable and will change while downstream
-tools adopt it. Tracks the Zig =master= nightly; there is no older
+tools adopt it. Tracks the Zig 0.17 release line; there is no older
 baseline kept green.
 
 *** Error Handling
@@ -261,10 +262,11 @@ Nix code is kept separate from Zig code and small.
   └── src/
 #+end_example
 
-Zig comes from [[https://github.com/withre/zignix][=zignix=]]'s =zig-master= package — the current =master=
-nightly — and that one binary serves the devshell, the package, and the
-check. zignix keeps =zig-master= current; the revision is pinned in
-=flake.lock=.
+Zig comes from [[https://github.com/withre/zignix][=zignix=]]'s =zig-0_17= package — the newest 0.17
+release — and that one binary serves the devshell, the package, and the
+check. zignix moves =zig-0_17= to each new 0.17 patch release; the revision
+is pinned in =flake.lock=. Not =zig-master=: ziglang.org deletes old master
+builds, so a lock that names one stops being fetchable.
 
 #+html:</details>
 

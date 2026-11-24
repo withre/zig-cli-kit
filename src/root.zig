@@ -1,4 +1,4 @@
-//! CLI Argument Parsing Library for Zig v0.16
+//! CLI Argument Parsing Library for Zig 0.17
 //!
 //! A declarative CLI library with:
 //! - Global flags that work anywhere in the arg list
